@@ -1,0 +1,6 @@
+{
+  "name": "AI Student Doubt Resolution Platform",
+  "description": "An AI-powered homework helper and doubt resolution platform that provides step-by-step solutions, visual explanations, and interactive follow-up tutoring.",
+  "requestFramePermissions": ["camera"],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
