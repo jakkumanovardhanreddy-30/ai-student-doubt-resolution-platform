@@ -88,9 +88,15 @@ export default function SolutionViewer({ doubt, onBookmark, onBack }: SolutionVi
     setIsChatLoading(true);
 
     try {
+      const customKey = localStorage.getItem("gemini_user_api_key");
+      const headers: Record<string, string> = { "Content-Type": "application/json" };
+      if (customKey) {
+        headers["x-gemini-api-key"] = customKey;
+      }
+
       const response = await fetch("/api/chat", {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers,
         body: JSON.stringify({
           messages: [...messages, newUserMessage].map(m => ({ role: m.role, text: m.text })),
           originalProblemContext: `Problem summary: ${doubt.problemSummary}. Concept: ${doubt.concept}. Main answer: ${doubt.finalAnswer}`
@@ -98,7 +104,8 @@ export default function SolutionViewer({ doubt, onBookmark, onBack }: SolutionVi
       });
 
       if (!response.ok) {
-        throw new Error("Failed to get response from AI Socratic tutor.");
+        const errData = await response.json().catch(() => ({}));
+        throw new Error(errData.error || "Failed to get response from AI Socratic tutor.");
       }
 
       const data = await response.json();
@@ -112,14 +119,14 @@ export default function SolutionViewer({ doubt, onBookmark, onBack }: SolutionVi
           timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
         }
       ]);
-    } catch (err) {
+    } catch (err: any) {
       console.error(err);
       setMessages((prev) => [
         ...prev,
         {
           id: Math.random().toString(),
           role: "model",
-          text: "I apologize, but I had trouble connecting to my tutoring notes. Please try asking again in a moment!",
+          text: `⚠️ Tutor Notice: ${err.message || "I had trouble connecting to my tutoring notes. Please verify your Gemini API key."}`,
           timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
         }
       ]);

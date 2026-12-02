@@ -1,6 +1,6 @@
 export type Subject = "math" | "physics" | "chemistry" | "biology" | "history" | "literature" | "other";
 
-export type GradeLevel = "elementary" | "middle" | "high" | "university";
+export type GradeLevel = "elementary" | "middle" | "high";
 
 export type TutorStyle = "standard" | "simple" | "deep" | "socratic";
 

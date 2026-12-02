@@ -1,6 +1,6 @@
 import React, { useState, useRef, useEffect } from "react";
 import { 
-  Camera, Upload, Edit3, Trash2, Binary, Atom, FlaskConical, Dna, 
+  Upload, Edit3, Trash2, Binary, Atom, FlaskConical, Dna, 
   History, BookOpen, Sparkles, AlertCircle, RefreshCw, RefreshCw as ResetIcon
 } from "lucide-react";
 import { Subject, GradeLevel, TutorStyle, SubjectConfig } from "../types";
@@ -32,73 +32,21 @@ export default function HomeworkInput({ onSolve, isLoading }: HomeworkInputProps
   const [selectedGrade, setSelectedGrade] = useState<GradeLevel>("high");
   const [selectedStyle, setSelectedStyle] = useState<TutorStyle>("standard");
   
-  // Media Input Tabs: "text", "upload", "camera", "draw"
-  const [activeMediaTab, setActiveMediaTab] = useState<"text" | "upload" | "camera" | "draw">("text");
+  // Media Input Tabs: "text", "upload", "draw"
+  const [activeMediaTab, setActiveMediaTab] = useState<"text" | "upload" | "draw">("text");
   
   // Image attachments (base64 string and mimeType)
   const [attachedImage, setAttachedImage] = useState<{ data: string; mimeType: string } | null>(null);
   const [imagePreviewUrl, setImagePreviewUrl] = useState<string | null>(null);
 
-  // Camera references
-  const videoRef = useRef<HTMLVideoElement>(null);
-  const [cameraStream, setCameraStream] = useState<MediaStream | null>(null);
-  const [cameraError, setCameraError] = useState<string | null>(null);
+  // Hidden file input reference for Upload Image
+  const fileInputRef = useRef<HTMLInputElement>(null);
 
   // Canvas drawing references
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const [isDrawing, setIsDrawing] = useState(false);
   const [drawColor, setDrawColor] = useState("#000000");
   const [drawLineWidth, setDrawLineWidth] = useState(4);
-
-  // Stop camera stream on unmount or tab change
-  useEffect(() => {
-    return () => {
-      stopCamera();
-    };
-  }, [activeMediaTab]);
-
-  const stopCamera = () => {
-    if (cameraStream) {
-      cameraStream.getTracks().forEach(track => track.stop());
-      setCameraStream(null);
-    }
-  };
-
-  const startCamera = async () => {
-    setCameraError(null);
-    try {
-      const stream = await navigator.mediaDevices.getUserMedia({
-        video: { facingMode: "environment" },
-        audio: false
-      });
-      setCameraStream(stream);
-      if (videoRef.current) {
-        videoRef.current.srcObject = stream;
-      }
-    } catch (err: any) {
-      console.error("Camera access failed:", err);
-      setCameraError("Could not access your camera. Please check permissions.");
-    }
-  };
-
-  const capturePhoto = () => {
-    if (videoRef.current) {
-      const video = videoRef.current;
-      const canvas = document.createElement("canvas");
-      canvas.width = video.videoWidth;
-      canvas.height = video.videoHeight;
-      const ctx = canvas.getContext("2d");
-      if (ctx) {
-        ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
-        const dataUrl = canvas.toDataURL("image/jpeg");
-        const base64Data = dataUrl.split(",")[1];
-        setAttachedImage({ data: base64Data, mimeType: "image/jpeg" });
-        setImagePreviewUrl(dataUrl);
-        stopCamera();
-        setActiveMediaTab("text"); // Switch back to main tab to view problem details
-      }
-    }
-  };
 
   // Canvas Drawing Logic
   useEffect(() => {
@@ -188,17 +136,30 @@ export default function HomeworkInput({ onSolve, isLoading }: HomeworkInputProps
   const handleFileUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (file) {
-      const reader = new FileReader();
-      reader.onload = (event) => {
-        if (event.target?.result) {
-          const dataUrl = event.target.result as string;
-          const base64Data = dataUrl.split(",")[1];
-          setAttachedImage({ data: base64Data, mimeType: file.type });
-          setImagePreviewUrl(dataUrl);
-          setActiveMediaTab("text"); // return
-        }
-      };
-      reader.readAsDataURL(file);
+      processFile(file);
+    }
+    e.target.value = "";
+  };
+
+  const processFile = (file: File) => {
+    const reader = new FileReader();
+    reader.onload = (event) => {
+      if (event.target?.result) {
+        const dataUrl = event.target.result as string;
+        const base64Data = dataUrl.split(",")[1];
+        setAttachedImage({ data: base64Data, mimeType: file.type || "image/jpeg" });
+        setImagePreviewUrl(dataUrl);
+        setActiveMediaTab("text"); // return to Doubt details tab with preview
+      }
+    };
+    reader.readAsDataURL(file);
+  };
+
+  const handleDrop = (e: React.DragEvent<HTMLDivElement>) => {
+    e.preventDefault();
+    const file = e.dataTransfer.files?.[0];
+    if (file && file.type.startsWith("image/")) {
+      processFile(file);
     }
   };
 
@@ -236,6 +197,16 @@ export default function HomeworkInput({ onSolve, isLoading }: HomeworkInputProps
 
   return (
     <div className="bg-white rounded-2xl shadow-sm border border-slate-200/80 overflow-hidden" id="homework-input-container">
+      {/* Hidden File Input for System File Picker */}
+      <input
+        ref={fileInputRef}
+        type="file"
+        accept="image/png, image/jpeg, image/jpg, image/webp"
+        onChange={handleFileUpload}
+        className="hidden"
+        id="file-upload-input"
+      />
+
       {/* Visual Input Media Selector Header */}
       <div className="flex border-b border-slate-100 bg-slate-50/50">
         <button
@@ -253,7 +224,10 @@ export default function HomeworkInput({ onSolve, isLoading }: HomeworkInputProps
         </button>
         <button
           type="button"
-          onClick={() => setActiveMediaTab("upload")}
+          onClick={() => {
+            setActiveMediaTab("upload");
+            fileInputRef.current?.click();
+          }}
           className={`flex-1 py-3.5 px-4 text-sm font-medium border-b-2 flex items-center justify-center transition-all ${
             activeMediaTab === "upload"
               ? "border-indigo-600 text-indigo-600 bg-white"
@@ -263,22 +237,6 @@ export default function HomeworkInput({ onSolve, isLoading }: HomeworkInputProps
         >
           <Upload className="w-4 h-4 mr-2" />
           Upload Image
-        </button>
-        <button
-          type="button"
-          onClick={() => {
-            setActiveMediaTab("camera");
-            startCamera();
-          }}
-          className={`flex-1 py-3.5 px-4 text-sm font-medium border-b-2 flex items-center justify-center transition-all ${
-            activeMediaTab === "camera"
-              ? "border-indigo-600 text-indigo-600 bg-white"
-              : "border-transparent text-slate-500 hover:text-slate-800"
-          }`}
-          id="tab-camera"
-        >
-          <Camera className="w-4 h-4 mr-2" />
-          Scan Camera
         </button>
         <button
           type="button"
@@ -379,7 +337,6 @@ export default function HomeworkInput({ onSolve, isLoading }: HomeworkInputProps
                     <option value="elementary">Elementary School (Grades 1-5)</option>
                     <option value="middle">Middle School (Grades 6-8)</option>
                     <option value="high">High School (Grades 9-12)</option>
-                    <option value="university">College / University</option>
                   </select>
                 </div>
 
@@ -427,14 +384,12 @@ export default function HomeworkInput({ onSolve, isLoading }: HomeworkInputProps
 
         {activeMediaTab === "upload" && (
           <div className="space-y-4">
-            <div className="border-2 border-dashed border-slate-200 hover:border-indigo-400 rounded-2xl p-8 text-center transition-all bg-slate-50/50 cursor-pointer relative">
-              <input
-                type="file"
-                accept="image/*"
-                onChange={handleFileUpload}
-                className="absolute inset-0 w-full h-full opacity-0 cursor-pointer"
-                id="file-upload-input"
-              />
+            <div 
+              onClick={() => fileInputRef.current?.click()}
+              onDragOver={(e) => e.preventDefault()}
+              onDrop={handleDrop}
+              className="border-2 border-dashed border-slate-200 hover:border-indigo-400 rounded-2xl p-8 text-center transition-all bg-slate-50/50 cursor-pointer relative"
+            >
               <div className="flex flex-col items-center">
                 <div className="w-12 h-12 bg-indigo-50 rounded-xl flex items-center justify-center text-indigo-600 mb-4">
                   <Upload className="w-6 h-6" />
@@ -454,70 +409,6 @@ export default function HomeworkInput({ onSolve, isLoading }: HomeworkInputProps
             >
               Cancel
             </button>
-          </div>
-        )}
-
-        {activeMediaTab === "camera" && (
-          <div className="space-y-4">
-            {cameraError ? (
-              <div className="p-4 bg-red-50 text-red-700 rounded-xl flex items-start gap-3 border border-red-100">
-                <AlertCircle className="w-5 h-5 flex-shrink-0 mt-0.5" />
-                <div>
-                  <p className="font-semibold text-sm">Camera Error</p>
-                  <p className="text-xs text-red-600 mt-1">{cameraError}</p>
-                  <button
-                    type="button"
-                    onClick={startCamera}
-                    className="mt-2 text-xs font-semibold underline text-red-800"
-                  >
-                    Retry connection
-                  </button>
-                </div>
-              </div>
-            ) : (
-              <div className="relative overflow-hidden rounded-2xl bg-black aspect-video max-w-lg mx-auto border border-slate-800">
-                <video
-                  ref={videoRef}
-                  autoPlay
-                  playsInline
-                  className="w-full h-full object-cover"
-                />
-                {/* Visual scan overlay guideline */}
-                <div className="absolute inset-6 border border-white/20 rounded-xl pointer-events-none flex items-center justify-center">
-                  <div className="w-8 h-8 border-t-2 border-l-2 border-white absolute top-0 left-0" />
-                  <div className="w-8 h-8 border-t-2 border-r-2 border-white absolute top-0 right-0" />
-                  <div className="w-8 h-8 border-b-2 border-l-2 border-white absolute bottom-0 left-0" />
-                  <div className="w-8 h-8 border-b-2 border-r-2 border-white absolute bottom-0 right-0" />
-                  <p className="text-white/60 text-xs text-center px-4 bg-black/40 py-1 rounded-full">
-                    Position homework text/image inside box
-                  </p>
-                </div>
-              </div>
-            )}
-
-            <div className="flex gap-3 justify-center">
-              <button
-                type="button"
-                onClick={capturePhoto}
-                disabled={!cameraStream}
-                className="py-3 px-6 bg-indigo-600 text-white font-semibold rounded-xl hover:bg-indigo-700 transition-colors flex items-center gap-2 text-sm cursor-pointer disabled:opacity-50"
-                id="capture-photo-btn"
-              >
-                <Camera className="w-4 h-4" />
-                Capture Snapshot
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  stopCamera();
-                  setActiveMediaTab("text");
-                }}
-                className="py-3 px-6 border border-slate-200 text-slate-600 font-semibold rounded-xl hover:bg-slate-50 transition-colors text-sm"
-                id="cancel-camera-btn"
-              >
-                Cancel
-              </button>
-            </div>
           </div>
         )}
 
@@ -615,3 +506,4 @@ export default function HomeworkInput({ onSolve, isLoading }: HomeworkInputProps
     </div>
   );
 }
+

@@ -1,8 +1,9 @@
 import React, { useState, useEffect } from "react";
-import { Sparkles, GraduationCap, History as HistIcon, AlertCircle, BookOpen, RefreshCw, Star } from "lucide-react";
+import { Sparkles, GraduationCap, History as HistIcon, AlertCircle, BookOpen, RefreshCw, Star, Key } from "lucide-react";
 import HomeworkInput from "./components/HomeworkInput";
 import SolutionViewer from "./components/SolutionViewer";
 import DoubtHistory from "./components/DoubtHistory";
+import ApiKeyModal from "./components/ApiKeyModal";
 import { SolvedDoubt, Subject, GradeLevel, TutorStyle } from "./types";
 
 const LOADING_TIPS = [
@@ -20,6 +21,30 @@ export default function App() {
   const [isLoading, setIsLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [progressTipIndex, setProgressTipIndex] = useState(0);
+  const [isApiKeyModalOpen, setIsApiKeyModalOpen] = useState(false);
+  const [keyStatus, setKeyStatus] = useState<{
+    isConfigured: boolean;
+    isProjectId: boolean;
+    isValidFormat: boolean;
+    preview: string | null;
+    projectId: string | null;
+  } | null>(null);
+
+  const checkKeyStatus = async () => {
+    try {
+      const res = await fetch("/api/config/key");
+      if (res.ok) {
+        const data = await res.json();
+        setKeyStatus(data);
+      }
+    } catch (e) {
+      console.error("Failed to check key status:", e);
+    }
+  };
+
+  useEffect(() => {
+    checkKeyStatus();
+  }, []);
 
   // Load from local storage on mount
   useEffect(() => {
@@ -66,9 +91,14 @@ export default function App() {
     setIsLoading(true);
     setError(null);
     try {
+      const customKey = localStorage.getItem("gemini_user_api_key");
+      const headers: Record<string, string> = { "Content-Type": "application/json" };
+      if (customKey) {
+        headers["x-gemini-api-key"] = customKey;
+      }
       const response = await fetch("/api/solve", {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers,
         body: JSON.stringify(params),
       });
 
@@ -160,15 +190,37 @@ export default function App() {
           </div>
         </div>
         
-        {activeDoubt && (
+        <div className="flex items-center gap-3">
           <button
-            onClick={handleBackToSolver}
-            className="text-xs font-bold text-indigo-600 hover:text-indigo-800 transition-colors border border-indigo-100 rounded-lg px-3 py-1.5 bg-indigo-50/50 hover:bg-indigo-50"
-            id="header-solver-nav"
+            onClick={() => setIsApiKeyModalOpen(true)}
+            className={`text-xs font-semibold px-3 py-1.5 rounded-xl border flex items-center gap-1.5 transition-all shadow-sm ${
+              keyStatus?.isValidFormat
+                ? "bg-emerald-50 text-emerald-700 border-emerald-200 hover:bg-emerald-100/70"
+                : keyStatus?.isProjectId
+                ? "bg-amber-50 text-amber-800 border-amber-300 hover:bg-amber-100 ring-2 ring-amber-200 animate-pulse"
+                : "bg-slate-50 text-slate-700 border-slate-200 hover:bg-slate-100"
+            }`}
+            title="Configure Gemini API Key"
+            id="header-api-key-button"
           >
-            New Doubt Solving
+            <Key className="w-3.5 h-3.5" />
+            {keyStatus?.isValidFormat
+              ? `Key: ${keyStatus.preview}`
+              : keyStatus?.isProjectId
+              ? "Project ID Detected (Fix Key)"
+              : "Configure API Key"}
           </button>
-        )}
+
+          {activeDoubt && (
+            <button
+              onClick={handleBackToSolver}
+              className="text-xs font-bold text-indigo-600 hover:text-indigo-800 transition-colors border border-indigo-100 rounded-lg px-3 py-1.5 bg-indigo-50/50 hover:bg-indigo-50"
+              id="header-solver-nav"
+            >
+              New Doubt Solving
+            </button>
+          )}
+        </div>
       </header>
 
       {/* Main Container */}
@@ -178,13 +230,22 @@ export default function App() {
             <AlertCircle className="w-5 h-5 flex-shrink-0 mt-0.5 text-red-500" />
             <div className="flex-1">
               <h3 className="font-bold text-sm">Resolution Interrupted</h3>
-              <p className="text-xs text-red-600 mt-1">{error}</p>
-              <button
-                onClick={() => setError(null)}
-                className="mt-2 text-xs font-semibold underline text-red-800 hover:text-red-900 block"
-              >
-                Dismiss error
-              </button>
+              <p className="text-xs text-red-600 mt-1 leading-relaxed">{error}</p>
+              <div className="flex items-center gap-3 mt-3">
+                <button
+                  onClick={() => setIsApiKeyModalOpen(true)}
+                  className="text-xs font-bold text-white bg-indigo-600 hover:bg-indigo-700 px-3.5 py-1.5 rounded-lg shadow-sm transition-colors flex items-center gap-1.5"
+                >
+                  <Key className="w-3.5 h-3.5" />
+                  Fix Gemini API Key
+                </button>
+                <button
+                  onClick={() => setError(null)}
+                  className="text-xs font-semibold text-slate-500 hover:text-slate-800"
+                >
+                  Dismiss
+                </button>
+              </div>
             </div>
           </div>
         )}
@@ -292,6 +353,17 @@ export default function App() {
           AI Student Doubt Resolution Platform • Designed for Socratic STEM Learning
         </p>
       </footer>
+
+      {/* API Key Configuration Modal */}
+      <ApiKeyModal
+        isOpen={isApiKeyModalOpen}
+        onClose={() => setIsApiKeyModalOpen(false)}
+        onKeySaved={() => {
+          checkKeyStatus();
+          setError(null);
+        }}
+        currentProjectId={keyStatus?.projectId || (keyStatus?.isProjectId ? keyStatus.preview : "gen-lang-client-0530462466")}
+      />
     </div>
   );
 }

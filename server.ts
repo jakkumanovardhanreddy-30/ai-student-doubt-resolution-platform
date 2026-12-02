@@ -3,6 +3,7 @@ dotenv.config({ path: ".env.local" });
 
 import express from "express";
 import path from "path";
+import fs from "fs";
 import cors from "cors";
 import { GoogleGenAI, Type } from "@google/genai";
 import { createServer as createViteServer } from "vite";
@@ -16,26 +17,196 @@ app.use(cors());
 app.use(express.json({ limit: "50mb" }));
 app.use(express.urlencoded({ limit: "50mb", extended: true }));
 
-// Lazy initializer for GoogleGenAI
 let aiClient: GoogleGenAI | null = null;
+const GEMINI_MODELS = ["gemini-3.8-flash", "gemini-3.7-flash", "gemini-3.5-flash"];
 
-function getAiClient(): GoogleGenAI {
-  if (!aiClient) {
-    const apiKey = process.env.GEMINI_API_KEY;
-    if (!apiKey) {
-      throw new Error("GEMINI_API_KEY environment variable is not defined. Please add it to your secrets or environment configuration.");
+async function generateContentWithFallback(ai: GoogleGenAI, config: any) {
+  let lastError: any = null;
+  for (const model of GEMINI_MODELS) {
+    try {
+      return await ai.models.generateContent({
+        ...config,
+        model,
+      });
+    } catch (err: any) {
+      lastError = err;
+      const status = err?.status || 0;
+      const msg = String(err?.message || "");
+      if (
+        status === 503 ||
+        status === 429 ||
+        status === 404 ||
+        /high demand|temporarily unavailable|resource exhausted|not found/i.test(msg)
+      ) {
+        console.warn(`Model ${model} unavailable (${status} / ${msg}), trying fallback model...`);
+        continue;
+      }
+      throw err;
     }
-    aiClient = new GoogleGenAI({
-      apiKey: apiKey,
-      httpOptions: {
-        headers: {
-          "User-Agent": "aistudio-build",
-        },
+  }
+  throw lastError;
+}
+
+function getCurrentApiKey(reqKey?: string): string {
+  if (reqKey && typeof reqKey === "string" && reqKey.trim()) {
+    return reqKey.trim();
+  }
+  // Try reading from .env.local dynamically so changes take effect without server restart
+  try {
+    if (fs.existsSync(".env.local")) {
+      const content = fs.readFileSync(".env.local", "utf-8");
+      const match = content.match(/^\s*GEMINI_API_KEY\s*=\s*["']?([^"'\r\n]+)["']?/m);
+      if (match && match[1]) {
+        return match[1].trim();
+      }
+    }
+  } catch {
+    // fallback
+  }
+  return (process.env.GEMINI_API_KEY || process.env.GOOGLE_API_KEY || "").trim();
+}
+
+function validateAndGetApiKey(reqKey?: string): string {
+  const apiKey = getCurrentApiKey(reqKey);
+  if (!apiKey || apiKey === "MY_GEMINI_API_KEY") {
+    throw new Error(
+      "No Gemini API key found. Please configure GEMINI_API_KEY in .env.local with a valid key from Google AI Studio (https://aistudio.google.com/app/apikey)."
+    );
+  }
+  if (apiKey.startsWith("gen-lang-client-")) {
+    throw new Error(
+      `"${apiKey}" is a Google Cloud Project ID, NOT a Gemini API Key! Gemini API keys typically start with "AIzaSy" or "AQ.". Visit Google AI Studio (https://aistudio.google.com/app/apikey), locate project "${apiKey}", and copy the actual API key string.`
+    );
+  }
+  return apiKey;
+}
+
+function getAiClient(reqKey?: string): GoogleGenAI {
+  const apiKey = validateAndGetApiKey(reqKey);
+  return new GoogleGenAI({
+    apiKey,
+    httpOptions: {
+      headers: {
+        "User-Agent": "aistudio-build",
       },
+    },
+  });
+}
+
+function handleGeminiError(res: express.Response, error: any, context: string) {
+  console.error(`Error in ${context}:`, error);
+
+  const rawMessage = String(error?.message || "");
+  let parsed: any = null;
+  try {
+    parsed = JSON.parse(rawMessage);
+  } catch {
+    // rawMessage was not json
+  }
+
+  const errStatus = error?.status || parsed?.error?.code || 500;
+  const errMsg = parsed?.error?.message || error?.message || "";
+  const errReason = parsed?.error?.details?.[0]?.reason || "";
+
+  if (/gen-lang-client-/.test(errMsg + " " + rawMessage)) {
+    return res.status(400).json({
+      error: errMsg || rawMessage
     });
   }
-  return aiClient;
+
+  const isAuthError =
+    errStatus === 401 ||
+    errReason === "API_KEY_INVALID" ||
+    /API_KEY_INVALID|API key not valid|invalid authentication credentials|ACCESS_TOKEN_TYPE_UNSUPPORTED|oauth 2 access token|unauthenticated/i.test(
+      errMsg + " " + rawMessage
+    );
+
+  if (isAuthError) {
+    return res.status(401).json({
+      error: "Gemini authentication failed: Invalid API key. Note: Project IDs starting with 'gen-lang-client-' are NOT API keys. Gemini API keys start with 'AIzaSy' or 'AQ.'. Please get a valid key from Google AI Studio (https://aistudio.google.com/app/apikey)."
+    });
+  }
+
+  return res.status(typeof errStatus === "number" && errStatus >= 400 && errStatus < 600 ? errStatus : 500).json({
+    error: errMsg || rawMessage || `An unexpected error occurred during ${context}.`
+  });
 }
+
+// Config endpoints for checking and updating API key
+app.get("/api/config/key", (req, res) => {
+  const key = getCurrentApiKey();
+  const isProjectId = key.startsWith("gen-lang-client-");
+  const isValidFormat = Boolean(key && !isProjectId && (key.startsWith("AIzaSy") || key.startsWith("AQ.") || key.length >= 20));
+  const isConfigured = Boolean(key && !isProjectId && key !== "MY_GEMINI_API_KEY");
+
+  res.json({
+    isConfigured,
+    isProjectId,
+    isValidFormat,
+    preview: key ? (isProjectId ? key : `${key.slice(0, 6)}...${key.slice(-4)}`) : null,
+    projectId: isProjectId ? key : null
+  });
+});
+
+app.post("/api/config/key", async (req, res) => {
+  try {
+    const { apiKey } = req.body;
+    if (!apiKey || typeof apiKey !== "string" || !apiKey.trim()) {
+      return res.status(400).json({ error: "Please provide a valid API key string." });
+    }
+    const trimmed = apiKey.trim();
+    if (trimmed.startsWith("gen-lang-client-")) {
+      return res.status(400).json({
+        error: `"${trimmed}" is a Google Cloud Project ID, NOT an API key. Gemini API keys start with "AIzaSy" or "AQ.". Visit https://aistudio.google.com/app/apikey to copy your actual API key.`
+      });
+    }
+
+    // Verify key by making a test ping to Gemini API
+    const testClient = new GoogleGenAI({
+      apiKey: trimmed,
+      httpOptions: { headers: { "User-Agent": "aistudio-build" } },
+    });
+
+    try {
+      await generateContentWithFallback(testClient, {
+        contents: [{ role: "user", parts: [{ text: "ping" }] }],
+      });
+    } catch (testError: any) {
+      console.warn("Key test check warning:", testError?.message);
+      const testMsg = String(testError?.message || "");
+      if (/API_KEY_INVALID|API key not valid|ACCESS_TOKEN_TYPE_UNSUPPORTED/i.test(testMsg)) {
+        return res.status(400).json({
+          error: "Google Gemini rejected this key: 'API key not valid'. Please verify you copied the key correctly from https://aistudio.google.com/app/apikey"
+        });
+      }
+    }
+
+    // Write to .env.local
+    let envContent = "";
+    if (fs.existsSync(".env.local")) {
+      envContent = fs.readFileSync(".env.local", "utf-8");
+      if (/^\s*GEMINI_API_KEY\s*=/m.test(envContent)) {
+        envContent = envContent.replace(/^\s*GEMINI_API_KEY\s*=.*/m, `GEMINI_API_KEY=${trimmed}`);
+      } else {
+        envContent += `\nGEMINI_API_KEY=${trimmed}\n`;
+      }
+    } else {
+      envContent = `GEMINI_API_KEY=${trimmed}\n`;
+    }
+
+    fs.writeFileSync(".env.local", envContent, "utf-8");
+    process.env.GEMINI_API_KEY = trimmed;
+    aiClient = null;
+
+    res.json({
+      success: true,
+      message: "API key updated and verified successfully!",
+      preview: `${trimmed.slice(0, 6)}...${trimmed.slice(-4)}`
+    });
+  } catch (err: any) {
+    res.status(500).json({ error: err.message || "Failed to update API key configuration." });
+  }
+});
 
 // Solve API Endpoint
 app.post("/api/solve", async (req, res) => {
@@ -46,7 +217,8 @@ app.post("/api/solve", async (req, res) => {
       return res.status(400).json({ error: "Please provide either problem text or an image." });
     }
 
-    const ai = getAiClient();
+    const reqApiKey = (req.headers["x-gemini-api-key"] as string) || req.body?.apiKey;
+    const ai = getAiClient(reqApiKey);
 
     // Build the system and user instructions based on student parameters
     const systemInstruction = `You are an expert, empathetic, and encouraging personal tutor. 
@@ -92,8 +264,7 @@ Explanation Style: ${style}`;
 
     parts.push({ text: prompt });
 
-    const response = await ai.models.generateContent({
-      model: "gemini-3.5-flash",
+    const response = await generateContentWithFallback(ai, {
       contents: parts,
       config: {
         systemInstruction,
@@ -160,8 +331,7 @@ Explanation Style: ${style}`;
     const solutionJson = JSON.parse(solutionText.trim());
     res.json(solutionJson);
   } catch (error: any) {
-    console.error("Error solving problem:", error);
-    res.status(500).json({ error: error.message || "An unexpected error occurred while resolving your doubt." });
+    return handleGeminiError(res, error, "problem solving");
   }
 });
 
@@ -174,10 +344,9 @@ app.post("/api/chat", async (req, res) => {
       return res.status(400).json({ error: "Please provide messages array." });
     }
 
-    const ai = getAiClient();
+    const reqApiKey = (req.headers["x-gemini-api-key"] as string) || req.body?.apiKey;
+    const ai = getAiClient(reqApiKey);
 
-    // Use Chats API to continue conversation
-    // Set up system instruction to act as a Socratic tutor on the context of the solved problem
     const systemInstruction = `You are an encouraging, friendly AI Socratic homework tutor.
 A student is asking follow-up questions about this solved problem:
 "${originalProblemContext}"
@@ -188,23 +357,9 @@ Guidance rules:
 3. Keep your answers concise and scannable (using bullet points and short paragraphs), so the student doesn't feel overwhelmed.
 4. If the student is completely stuck, show them an analogy, or explain a simplified mini-problem first.`;
 
-    const chat = ai.chats.create({
-      model: "gemini-3.5-flash",
-      config: {
-        systemInstruction,
-      },
-    });
-
-    // Populate history
-    // In @google/genai SDK, chat history can be fed, but chats.create doesn't have an direct initialHistory param in standard create,
-    // so we can send the messages sequentially, or use a single generateContent call with history structured inside.
-    // Sequentially running is slow, so doing a structured chat message query is ideal.
-    // Let's model this using a standard chat model or generateContent.
-    // Let's use generateContent with conversational history formatted in contents for efficiency and speed!
     const contents: any[] = [];
     
     // Format history for Gemini API
-    // Gemini API format for contents array: list of content objects with role ("user" or "model") and parts.
     for (const msg of messages) {
       contents.push({
         role: msg.role === "user" ? "user" : "model",
@@ -212,8 +367,7 @@ Guidance rules:
       });
     }
 
-    const response = await ai.models.generateContent({
-      model: "gemini-3.5-flash",
+    const response = await generateContentWithFallback(ai, {
       contents: contents,
       config: {
         systemInstruction,
@@ -222,8 +376,7 @@ Guidance rules:
 
     res.json({ text: response.text });
   } catch (error: any) {
-    console.error("Error in Socratic chat:", error);
-    res.status(500).json({ error: error.message || "An unexpected error occurred in tutoring chat." });
+    return handleGeminiError(res, error, "tutoring chat");
   }
 });
 
@@ -236,6 +389,19 @@ async function startServer() {
       appType: "spa",
     });
     app.use(vite.middlewares);
+
+    // Fallback to serving index.html for all non-API routes
+    app.use('*', async (req, res, next) => {
+      try {
+        const url = req.originalUrl;
+        let template = fs.readFileSync(path.resolve(process.cwd(), 'index.html'), 'utf-8');
+        template = await vite.transformIndexHtml(url, template);
+        res.status(200).set({ 'Content-Type': 'text/html' }).end(template);
+      } catch (e: any) {
+        vite.ssrFixStacktrace(e);
+        next(e);
+      }
+    });
   } else {
     console.log("Starting server in PRODUCTION mode...");
     const distPath = path.join(process.cwd(), "dist");

@@ -1,24 +1,27 @@
-<<<<<<< HEAD
-<div align="center">
-<img width="1200" height="475" alt="GHBanner" src="https://ai.google.dev/static/site-assets/images/share-ais-513315318.png" />
-</div>
 
-# Run and deploy your AI Studio app
+# AI Student Doubt Resolution Platform
 
-This contains everything you need to run your app locally.
+Socratic homework tutoring and doubt resolution platform powered by Google Gemini AI.
 
-View your app in AI Studio: https://ai.studio/apps/3f3703db-1880-4787-b87e-26c626d8f9a5
+## Quick Start
 
-## Run Locally
+1. **Install dependencies:**
+   ```bash
+   npm install
+   ```
 
-**Prerequisites:**  Node.js
+2. **Configure your Gemini API Key:**
+   - Obtain a free API key at [Google AI Studio](https://aistudio.google.com/app/apikey).
+   - *Note:* Ensure you copy the **API Key** (which starts with `AIzaSy...`), **not** the Project ID (e.g. `gen-lang-client-...`).
+   - Create or update [.env.local](.env.local):
+     ```env
+     GEMINI_API_KEY=AIzaSyYourActualKeyHere
+     ```
+   - Alternatively, you can click **"Configure API Key"** in the web app's header to save and test your key directly in the browser.
 
+3. **Run the development server:**
+   ```bash
+   npm run dev
+   ```
+   Open [http://localhost:3000](http://localhost:3000) in your browser.
 
-1. Install dependencies:
-   `npm install`
-2. Set the `GEMINI_API_KEY` in [.env.local](.env.local) to your Gemini API key
-3. Run the app:
-   `npm run dev`
-=======
-# AI-Student-Doubt-Resolver
->>>>>>> e924b198e98d9cb481433f0d2fa89b1edf26d7ab
